@@ -1,0 +1,224 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: SDSearch HTTP API and bounded crawler using one private ECR image
+Parameters:
+  ImageUri:
+    Type: String
+    AllowedPattern: '.+@sha256:[a-f0-9]{64}'
+  MongoParameter:
+    Type: String
+    Default: /sdsearch/mongodb-uri
+    AllowedPattern: '/[a-zA-Z0-9_./-]+'
+  AdminParameter:
+    Type: String
+    Default: /sdsearch/admin-key
+    AllowedPattern: '/[a-zA-Z0-9_./-]+'
+  ParameterKeyArn:
+    Type: String
+    Default: ''
+  RuntimeSettings:
+    Type: String
+    Default: '{}'
+    Description: JSON object of public application settings
+  AllowedOrigins:
+    Type: String
+    Default: '["https://localhost"]'
+  ScheduleEnabled:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  ScheduleExpression:
+    Type: String
+    Default: 'rate(1 hour)'
+  LogRetentionDays:
+    Type: Number
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90]
+    Default: 7
+  ApiConcurrency:
+    Type: Number
+    MinValue: 1
+    Default: 2
+  CrawlerConcurrency:
+    Type: Number
+    MinValue: 1
+    Default: 1
+  ApiMemory:
+    Type: Number
+    Default: 512
+  CrawlerMemory:
+    Type: Number
+    Default: 1024
+  ApiTimeout:
+    Type: Number
+    MinValue: 1
+    MaxValue: 30
+    Default: 20
+  CrawlerTimeout:
+    Type: Number
+    MinValue: 20
+    MaxValue: 900
+    Default: 300
+  ThrottleRate:
+    Type: Number
+    Default: 3
+  ThrottleBurst:
+    Type: Number
+    Default: 6
+Conditions:
+  Automated: !Equals [!Ref ScheduleEnabled, 'true']
+  CustomKey: !Not [!Equals [!Ref ParameterKeyArn, '']]
+Globals:
+  Function:
+    Architectures: [x86_64]
+    Environment:
+      Variables:
+        APP_ENV: production
+        SSM_MONGODB_URI_PARAMETER: !Ref MongoParameter
+        CRAWLER_AUTO_SCHEDULE: !Ref ScheduleEnabled
+        RUNTIME_SETTINGS_JSON: !Ref RuntimeSettings
+Resources:
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api'
+      RetentionInDays: !Ref LogRetentionDays
+  CrawlerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-crawler'
+      RetentionInDays: !Ref LogRetentionDays
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RuntimeAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-api:*'
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${MongoParameter}'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${AdminParameter}'
+              - !If
+                - CustomKey
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ParameterKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub 'ssm.${AWS::Region}.${AWS::URLSuffix}'
+                - !Ref AWS::NoValue
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt CrawlerFunction.Arn
+  CrawlerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RuntimeAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-crawler:*'
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${MongoParameter}'
+              - !If
+                - CustomKey
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ParameterKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub 'ssm.${AWS::Region}.${AWS::URLSuffix}'
+                - !Ref AWS::NoValue
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref ThrottleRate
+        ThrottlingBurstLimit: !Ref ThrottleBurst
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ApiLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api'
+      Role: !GetAtt ApiRole.Arn
+      PackageType: Image
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command: [app.handlers.api_lambda_handler.handler]
+      MemorySize: !Ref ApiMemory
+      Timeout: !Ref ApiTimeout
+      ReservedConcurrentExecutions: !Ref ApiConcurrency
+      Environment:
+        Variables:
+          SSM_ADMIN_API_KEY_PARAMETER: !Ref AdminParameter
+          CRAWLER_FUNCTION_NAME: !Ref CrawlerFunction
+          CORS_ALLOWED_ORIGINS: !Ref AllowedOrigins
+      Events:
+        Proxy:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: '/{proxy+}', Method: ANY, PayloadFormatVersion: '2.0'}
+        Root:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: '/', Method: ANY, PayloadFormatVersion: '2.0'}
+  CrawlerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: CrawlerLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-crawler'
+      Role: !GetAtt CrawlerRole.Arn
+      PackageType: Image
+      ImageUri: !Ref ImageUri
+      ImageConfig:
+        Command: [app.handlers.crawler_lambda_handler.handler]
+      MemorySize: !Ref CrawlerMemory
+      Timeout: !Ref CrawlerTimeout
+      ReservedConcurrentExecutions: !Ref CrawlerConcurrency
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+        MaximumEventAgeInSeconds: 300
+  CrawlSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: !Ref ScheduleExpression
+      State: !If [Automated, ENABLED, DISABLED]
+      Targets:
+        - Id: crawler
+          Arn: !GetAtt CrawlerFunction.Arn
+          RetryPolicy: {MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 300}
+  SchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CrawlerFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt CrawlSchedule.Arn
+Outputs:
+  ApiBaseUrl:
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  ApiFunctionName: {Value: !Ref ApiFunction}
+  CrawlerFunctionName: {Value: !Ref CrawlerFunction}
+  ApiLogGroupName: {Value: !Ref ApiLogGroup}
+  CrawlerLogGroupName: {Value: !Ref CrawlerLogGroup}

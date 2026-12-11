@@ -1,0 +1,4 @@
+https://docs.python.org/
+https://developer.mozilla.org/
+https://en.wikipedia.org/
+https://quotes.toscrape.com/

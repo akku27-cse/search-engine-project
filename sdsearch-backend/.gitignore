@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.aws-sam/
+samconfig.toml
+.scrapy/
+*.log
+.ruff_cache/

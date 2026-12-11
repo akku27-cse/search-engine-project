@@ -1,0 +1,16 @@
+{
+  "rules": [
+    {
+      "rulePriority": 1,
+      "description": "Expire explicitly retired SDSearch releases after thirty days",
+      "selection": {"tagStatus": "tagged", "tagPrefixList": ["retired-"], "countType": "sinceImagePushed", "countUnit": "days", "countNumber": 30},
+      "action": {"type": "expire"}
+    },
+    {
+      "rulePriority": 2,
+      "description": "Expire untagged build artifacts after seven days",
+      "selection": {"tagStatus": "untagged", "countType": "sinceImagePushed", "countUnit": "days", "countNumber": 7},
+      "action": {"type": "expire"}
+    }
+  ]
+}
