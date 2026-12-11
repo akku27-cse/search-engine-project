@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 420">
+  <defs>
+    <radialGradient id="ocean"><stop stop-color="#f8fbf2"/><stop offset="1" stop-color="#c5dac8"/></radialGradient>
+    <linearGradient id="land" x2="1" y2="1"><stop stop-color="#86a98f"/><stop offset="1" stop-color="#446d59"/></linearGradient>
+    <clipPath id="sphere"><circle cx="260" cy="210" r="165"/></clipPath>
+  </defs>
+  <circle cx="260" cy="210" r="165" fill="url(#ocean)"/>
+  <g clip-path="url(#sphere)" fill="none" stroke="#79987f" opacity=".3">
+    <ellipse cx="260" cy="210" rx="76" ry="165"/><ellipse cx="260" cy="210" rx="132" ry="165"/>
+    <ellipse cx="260" cy="210" rx="165" ry="62"/><ellipse cx="260" cy="210" rx="165" ry="116"/>
+  </g>
+  <g clip-path="url(#sphere)" fill="url(#land)">
+    <path d="m105 142 30-34 46-12 25 15 33-4 21 21-12 21-35 7-15 28-28 9-14 40-30 6-14-36-25-10-10-29-28-8z"/>
+    <path d="m194 245 26-18 25 9 12 27-9 37-19 31-17-18-2-36-20-32z"/>
+    <path d="m293 117 35-20 34 8 15 21 39-2 23 25-16 21-37 3-10 18-34-4-15 27-28-7-8-29-24-11 5-28-18-9z"/>
+    <path d="m339 227 24-12 28 11 13 32-19 28-20 42-19-9 5-42-21-19z"/>
+    <path d="m411 302 15-12 21 7 11 19-17 11-27-8z"/>
+    <path d="m108 290 17-11 25 5 7 20-25 12-23-9z"/>
+  </g>
+  <circle cx="260" cy="210" r="165" fill="none" stroke="#668a70" stroke-width="2" opacity=".65"/>
+  <g fill="#fdfef9" stroke="#668a70" stroke-width="2">
+    <circle cx="190" cy="155" r="5"/><circle cx="329" cy="135" r="5"/><circle cx="359" cy="244" r="5"/>
+    <circle cx="221" cy="275" r="5"/><circle cx="278" cy="192" r="5"/>
+  </g>
+</svg>

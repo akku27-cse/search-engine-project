@@ -122,6 +122,16 @@ All paths below are relative to `/api/v1`. Success responses have `success`, `me
 | `GET /statistics` | Indexed and active page counts and discovered host count |
 | `GET /health` | MongoDB readiness and database initialization status, HTTP 503 when unavailable |
 
+## Web frontend
+
+The static web app is in `frontend/dist`. Serve that directory over HTTP and configure `web-config.json` with either the same-origin API path (`/api/v1`) or the API's absolute HTTP(S) URL. For local development, start the API as described above, set `apiBase` to `http://localhost:8000/api/v1`, add the frontend origin (for example `http://localhost:4173`) to `CORS_ALLOWED_ORIGINS`, then serve the frontend from the project directory:
+
+```powershell
+python -m http.server 4173 --directory frontend/dist
+```
+
+The browser app uses only public API endpoints. Saved pages and search preferences are stored in that browser; never put `ADMIN_API_KEY` in frontend configuration or browser code.
+
 Every administrative call requires `X-Admin-Key` over HTTPS in production. Keep the key on an operator-controlled client. Distributing the key in a web build or APK grants its holders administrative access.
 
 | Administrative method and path | Input or output |

@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fafbf7">
+  <title>SDSearch — Independent web search</title>
+  <meta name="description" content="Search the open web through SDSearch’s independent index.">
+  <link rel="icon" href="./assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./assets/site.css">
+  <script type="module" src="./assets/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="wrap header-inner">
+      <a class="wordmark" href="./" aria-label="SDSearch home" data-nav><img src="./assets/mark.svg" alt="">SDSearch</a>
+      <nav aria-label="Primary">
+        <a class="nav-link" id="explore-nav" aria-current="page" href="./" data-nav><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#compass"></use></svg>Explore</a>
+        <a class="nav-link" id="saved-nav" href="?view=saved" data-nav><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#bookmark"></use></svg>Saved<span id="saved-count" hidden></span></a>
+      </nav>
+      <div class="utilities">
+        <button class="guide-button" data-dialog="guide"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#book"></use></svg><span>Search guide</span></button>
+        <button class="settings-button" data-dialog="settings" aria-label="Search preferences" title="Search preferences"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#settings"></use></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section id="home">
+      <div class="hero">
+        <div class="wrap hero-inner">
+          <div class="hero-copy">
+            <div class="eyebrow"><span></span> Independent search engine</div>
+            <h1>Search the<br><em>open web.</em></h1>
+            <p>Discover ideas, documentation, and knowledge from an independently crawled web index.</p>
+            <div id="home-search">
+              <form class="search-shell" id="search-form" role="search" action="./" method="get">
+                <label for="query" class="sr-only">Search the web index</label>
+                <div class="search-bar">
+                  <svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#search"></use></svg>
+                  <input id="query" name="q" type="text" placeholder="Search the web index…" maxlength="256" autocomplete="off" enterkeyhint="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions">
+                  <kbd id="shortcut" title="Press slash to search">/</kbd>
+                  <button class="primary" type="submit">Search</button>
+                </div>
+                <ul class="suggestions" id="suggestions" role="listbox" aria-label="Search suggestions" hidden></ul>
+              </form>
+            </div>
+            <div class="quick-search"><span>Try</span><a data-nav href="?q=Python">Python</a><a data-nav href="?q=Space+exploration">Space exploration</a><a data-nav href="?q=Open+source">Open source</a></div>
+          </div>
+          <div class="atlas" aria-hidden="true">
+            <div class="atlas-grid"></div><img class="globe-art" src="./assets/globe.svg" alt="" fetchpriority="high">
+            <i class="register reg-one"></i><i class="register reg-two"></i><i class="register reg-three"></i><i class="register reg-four"></i>
+          </div>
+        </div>
+      </div>
+      <section class="wrap topics" aria-labelledby="topic-heading">
+        <div class="section-title"><span class="section-mark"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#layers"></use></svg></span><h2 id="topic-heading">Explore by topic</h2></div>
+        <div class="topic-grid">
+          <a href="?q=technology" class="topic-card technology" data-nav><div class="topic-picture"><img src="./assets/technology.svg" alt=""></div><div class="topic-body"><div><h3>Technology</h3><p>Computing & the internet</p></div><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#code"></use></svg></div></a>
+<a href="?q=science" class="topic-card science" data-nav><div class="topic-picture"><img src="./assets/science.svg" alt=""></div><div class="topic-body"><div><h3>Science</h3><p>Space & discovery</p></div><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#atom"></use></svg></div></a>
+<a href="?q=art%20history" class="topic-card culture" data-nav><div class="topic-picture"><img src="./assets/culture.svg" alt=""></div><div class="topic-body"><div><h3>Arts & culture</h3><p>Art, history & society</p></div><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#arts"></use></svg></div></a>
+<a href="?q=nature" class="topic-card nature" data-nav><div class="topic-picture"><img src="./assets/nature.svg" alt=""></div><div class="topic-body"><div><h3>Nature</h3><p>Plants, wildlife & ecology</p></div><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#leaf"></use></svg></div></a>
+        </div>
+      </section>
+    </section>
+
+    <section id="results-view" class="wrap interior" aria-labelledby="result-heading" hidden>
+      <div id="results-search"></div>
+      <div class="view-title"><div><p class="overline">Web index</p><h1 id="result-heading">Search results</h1></div>
+        <div class="result-actions"><button class="secondary" id="filter-button" data-dialog="filters"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#filter"></use></svg>Filters<span id="filter-count" hidden></span></button><label class="select-wrap"><span class="sr-only">Sort results</span><select id="sort"><option value="relevance">Relevance</option><option value="freshness">Freshness</option></select><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#down"></use></svg></label></div>
+      </div>
+      <div id="active-filters" class="active-filters"></div>
+      <p id="result-status" class="result-status" role="status"></p>
+      <div id="results" class="result-list"></div>
+      <nav id="pagination" class="pagination" aria-label="Search results pages"></nav>
+    </section>
+
+    <section id="saved-view" class="wrap interior" aria-labelledby="saved-heading" hidden>
+      <div class="view-title"><div><p class="overline">Your collection</p><h1 id="saved-heading">Saved pages</h1></div></div>
+      <p id="saved-description" class="result-status">Pages you bookmark are saved in this browser.</p>
+      <div id="saved-list" class="result-list"></div>
+    </section>
+  </main>
+
+  <footer class="footer"><div class="wrap footer-inner">
+    <span class="footer-name"><img src="./assets/mark.svg" alt="">SDSearch</span>
+    <span class="footer-description">Independent web search</span>
+    <button class="index-status" data-dialog="status"><i id="status-light"></i><span id="status-label">Index status</span></button>
+  </div></footer>
+  <div class="toast" id="toast" role="status"></div>
+
+  <dialog id="guide" aria-labelledby="guide-title"><div class="dialog-content">
+    <button class="dialog-close" data-close aria-label="Close search guide"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#close"></use></svg></button>
+    <span class="dialog-icon"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#book"></use></svg></span><h2 id="guide-title">Search guide</h2>
+    <p>SDSearch searches its own collection of crawled pages. Start with a few words, then narrow your results.</p>
+    <dl class="guide-list"><dt>Find an exact phrase</dt><dd>Wrap words in quotation marks, such as <code>"open source"</code>.</dd>
+    <dt>Narrow your search</dt><dd>Use Filters to choose a domain, language, or publication date range.</dd>
+    <dt>Keep a useful page</dt><dd>Select the bookmark beside a result to find it in Saved on this device.</dd>
+    <dt>Use the keyboard</dt><dd><kbd>/</kbd> focuses search. Use the arrow keys to choose a suggestion and <kbd>Enter</kbd> to search.</dd></dl>
+  </div></dialog>
+  <dialog id="settings" aria-labelledby="settings-title"><form id="preferences-form" class="dialog-content">
+    <button type="button" class="dialog-close" data-close aria-label="Close preferences"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#close"></use></svg></button>
+    <span class="dialog-icon"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#settings"></use></svg></span><h2 id="settings-title">Search preferences</h2>
+    <label class="field">Results per page<select id="preferred-limit"></select></label>
+    <label class="checkbox"><input id="preferred-tab" type="checkbox"> Open result links in a new tab</label>
+    <p class="field-note">Preferences apply to this browser.</p>
+    <div class="dialog-actions"><button class="secondary" type="button" data-close>Cancel</button><button class="primary" type="submit">Save preferences</button></div>
+  </form></dialog>
+  <dialog id="filters" aria-labelledby="filters-title"><form id="filter-form" class="dialog-content">
+    <button type="button" class="dialog-close" data-close aria-label="Close filters"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#close"></use></svg></button>
+    <span class="dialog-icon"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#filter"></use></svg></span><h2 id="filters-title">Search filters</h2>
+    <label class="field">Domain<input name="domain" maxlength="253" placeholder="e.g. docs.python.org" autocapitalize="none"></label>
+    <label class="field">Language code<input name="language" maxlength="35" placeholder="e.g. en or en-gb" autocapitalize="none" pattern="[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*"></label>
+    <div class="field-row"><label class="field">Published from<input name="date_from" type="date"></label><label class="field">Published through<input name="date_to" type="date"></label></div>
+    <div class="dialog-actions"><button id="reset-filters" class="secondary" type="button">Clear filters</button><button class="primary" type="submit">Apply filters</button></div>
+  </form></dialog>
+  <dialog id="status" aria-labelledby="status-title"><div class="dialog-content">
+    <button class="dialog-close" data-close aria-label="Close index status"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#close"></use></svg></button>
+    <span class="dialog-icon"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#globe"></use></svg></span><h2 id="status-title">Index status</h2>
+    <p id="status-message" role="status"></p><dl id="index-stats" class="stat-list"></dl>
+    <div class="dialog-actions"><button id="refresh-status" class="secondary">Refresh</button></div>
+  </div></dialog>
+  <dialog id="page-info" aria-labelledby="page-title"><div class="dialog-content">
+    <button class="dialog-close" data-close aria-label="Close page details"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#close"></use></svg></button>
+    <span class="dialog-icon"><svg class="icon" aria-hidden="true"><use href="./assets/icons.svg#info"></use></svg></span><h2 id="page-title">Page details</h2>
+    <div id="page-content" aria-live="polite"></div>
+  </div></dialog>
+  <noscript><p class="noscript">Enable JavaScript to search the SDSearch index.</p></noscript>
+</body>
+</html>
