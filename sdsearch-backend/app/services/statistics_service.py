@@ -5,11 +5,20 @@ from app.repositories import (
     search_log_repository,
     statistics_repository,
 )
+from app.schemas.statistics_response_schema import PublicStatistics
+from app.services import crawler_cache_service
+from app.services.cache_service import cached
 from app.utils.datetime_utils import now
 
 
 def overview():
-    return statistics_repository.public_counts()
+    return cached(
+        "statistics",
+        {},
+        PublicStatistics,
+        statistics_repository.public_counts,
+        settings().cache_statistics_ttl_seconds,
+    )
 
 
 def crawler_status():
@@ -21,6 +30,7 @@ def crawler_status():
         "paused": domain_repository.paused(),
         "scheduled": settings().crawler_auto_schedule,
         "queues": statistics_repository.queue_counts(),
+        "recent_progress": crawler_cache_service.last_progress(),
         "last_successful_crawl_at": statistics_repository.last_success(),
         "total_searches": total,
         "average_search_execution_ms": mean,

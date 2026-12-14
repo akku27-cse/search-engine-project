@@ -10,6 +10,7 @@ from app.repositories import crawl_history_repository as history
 from app.repositories import crawl_queue_repository as queue
 from app.repositories import webpage_repository
 from app.security.crawler_url_security import UnsafeDestination
+from app.services import crawler_cache_service as hints
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ class WebCrawlerSpider(scrapy.Spider):
                 self.crawler.engine.crawl(request)
                 scheduled = True
         if scheduled:
+            hints.progress(self.run_id, self.scheduler.claimed, "running")
             raise DontCloseSpider
 
     def parse(self, response):

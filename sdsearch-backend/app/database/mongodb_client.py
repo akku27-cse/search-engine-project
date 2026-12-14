@@ -1,7 +1,7 @@
 from functools import lru_cache
 from threading import Lock
 
-from pymongo import MongoClient
+from pymongo import MongoClient, ReadPreference
 from pymongo.database import Database
 
 from app.config.application_settings import settings
@@ -36,4 +36,7 @@ def client() -> MongoClient:
 
 
 def database() -> Database:
-    return client()[settings().mongodb_database]
+    # Leases, visibility restrictions and cache generations require current primary reads.
+    return client().get_database(
+        settings().mongodb_database, read_preference=ReadPreference.PRIMARY
+    )

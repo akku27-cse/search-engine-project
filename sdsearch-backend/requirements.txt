@@ -10,3 +10,6 @@ Protego==0.7.0
 lxml==6.2.1
 trafilatura==2.4.0
 boto3==1.44.21
+redis==6.4.0
+upstash-redis==1.10.0
+httpx==0.28.1

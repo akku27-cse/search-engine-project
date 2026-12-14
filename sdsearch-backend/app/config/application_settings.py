@@ -4,24 +4,27 @@ from functools import lru_cache
 from typing import Annotated, Literal
 
 from pydantic import Field, PositiveInt, SecretStr, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
+
+from app.config.redis_configuration import RedisSettings
 
 Weight = Annotated[float, Field(ge=0, le=1)]
 
 
-class Settings(BaseSettings):
+class Settings(RedisSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     app_name: str = "SDSearch"
     app_version: str = "1.0.0"
-    app_env: str = "development"
     debug: bool = False
     api_prefix: str = "/api/v1"
     api_host: str = "0.0.0.0"
     api_port: PositiveInt = 8000
     api_timeout_seconds: PositiveInt = 15
     max_request_bytes: PositiveInt = 32768
-    cors_allowed_origins: list[str] = ["http://localhost:5173", "https://localhost"]
+    cors_allowed_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:5173", "https://localhost"]
+    )
     mongodb_uri: SecretStr | None = None
     mongodb_database: str = "sdsearch"
     mongodb_max_pool_size: PositiveInt = 10
@@ -106,6 +109,17 @@ class Settings(BaseSettings):
 def settings() -> Settings:
     options = json.loads(os.environ.get("RUNTIME_SETTINGS_JSON") or "{}")
     protected = {
+        "app_env",
+        "redis_enabled",
+        "redis_provider",
+        "redis_url",
+        "upstash_redis_rest_url",
+        "upstash_redis_rest_token",
+        "rate_limit_hash_secret",
+        "rate_limit_enabled",
+        "ssm_upstash_url_parameter",
+        "ssm_upstash_token_parameter",
+        "ssm_rate_limit_hash_secret_parameter",
         "mongodb_uri",
         "admin_api_key",
         "ssm_mongodb_uri_parameter",

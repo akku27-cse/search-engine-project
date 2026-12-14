@@ -145,6 +145,8 @@ def deploy(args, session, account):
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*=.+", value) or value.startswith("ImageUri="):
             raise SystemExit("Use --parameter Name=Value for SAM parameters other than ImageUri.")
         deploy_args.append(value)
+    if args.redis:
+        deploy_args.append("RedisEnabled=" + ("true" if args.redis == "enabled" else "false"))
     run(*deploy_args)
     stack = managed_stack(cf, args.stack)
     print(next(o["OutputValue"] for o in stack["Outputs"] if o["OutputKey"] == "ApiBaseUrl"))
@@ -181,11 +183,18 @@ def main():
     parser.add_argument("--repository", default=os.getenv("AWS_ECR_REPOSITORY", "sdsearch-backend"))
     parser.add_argument("--parameter", action="append", default=[])
     parser.add_argument(
+        "--redis",
+        choices=["enabled", "disabled"],
+        help="Enable or disable Upstash for both functions",
+    )
+    parser.add_argument(
         "--retire-previous",
         action="store_true",
         help="Mark the replaced release eligible for lifecycle expiry in a dedicated repository",
     )
     args = parser.parse_args()
+    if args.redis and any(p.startswith("RedisEnabled=") for p in args.parameter):
+        parser.error("Choose one RedisEnabled setting")
     if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9-]{0,54}", args.stack):
         parser.error("Stack name must fit the generated Lambda function names")
     identity = run(

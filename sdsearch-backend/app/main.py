@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config.application_settings import settings
 from app.config.logging_configuration import configure_logging
 from app.exceptions.exception_handlers import install_handlers
+from app.middleware.rate_limit_middleware import RateLimitMiddleware
 from app.middleware.request_context_middleware import RequestContextMiddleware
 from app.middleware.request_logging_middleware import RequestLoggingMiddleware
 from app.routes.api_router import router
@@ -17,6 +18,7 @@ app = FastAPI(
 )
 install_handlers(app)
 app.include_router(router, prefix=config.api_prefix)
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(RequestContextMiddleware)
 app.add_middleware(
@@ -24,7 +26,7 @@ app.add_middleware(
     allow_origins=config.cors_allowed_origins,
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "X-Admin-Key", "X-Request-ID"],
-    expose_headers=["X-Request-ID"],
+    expose_headers=["X-Request-ID", "X-Cache", "Retry-After"],
 )
 
 

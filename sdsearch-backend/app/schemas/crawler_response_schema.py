@@ -22,7 +22,15 @@ class CrawlUpdate(BaseModel):
     affected: int
 
 
+class CrawlProgress(BaseModel):
+    run_id: str
+    claimed: int
+    outcome: str
+    at: int
+
+
 class CrawlState(BaseModel):
+    recent_progress: CrawlProgress | None = None
     enabled: bool
     paused: bool
     scheduled: bool

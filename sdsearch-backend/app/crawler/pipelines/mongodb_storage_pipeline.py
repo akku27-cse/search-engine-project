@@ -5,6 +5,7 @@ from app.config.application_settings import settings
 from app.repositories import crawl_history_repository as history
 from app.repositories import crawl_queue_repository as queue
 from app.repositories import domain_repository, webpage_repository
+from app.services import crawler_cache_service
 from app.services.indexing_service import index
 
 log = logging.getLogger(__name__)
@@ -20,7 +21,7 @@ class MongoDBStoragePipeline:
             item["outgoing"], urlsplit(response.url).hostname
         )
         if entry["depth"] < settings().crawler_max_depth:
-            queue.enqueue([(url, url) for url in outgoing], entry["depth"] + 1)
+            crawler_cache_service.discovered(outgoing, entry["depth"] + 1)
         outcome = "excluded"
         if item["extracted"] is None:
             webpage_repository.exclude_resource(entry["normalized_url"], response.url)
@@ -32,7 +33,8 @@ class MongoDBStoragePipeline:
             queue.finish(entry, "blocked", "operator_removal")
             history.record(spider.run_id, blocked=1)
         else:
-            queue.finish(entry, "completed", outcome, retries=0)
+            if queue.finish(entry, "completed", outcome, retries=0):
+                crawler_cache_service.visited(entry["normalized_url"])
             domain_repository.record_success()
             if outcome in {"indexed", "duplicate"}:
                 field = "indexed" if outcome == "indexed" else "duplicates"

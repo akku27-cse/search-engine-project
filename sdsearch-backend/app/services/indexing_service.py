@@ -6,11 +6,13 @@ from pymongo.errors import DuplicateKeyError
 from app.config.application_settings import settings
 from app.models.webpage_model import Webpage
 from app.repositories import domain_repository, webpage_repository
+from app.repositories.index_revision_repository import writing
 from app.services.content_quality_service import estimate
 from app.utils.content_hasher import content_hash
 from app.utils.datetime_utils import now
 
 
+@writing()
 def index(entry, response, extracted, outgoing, snippet_limit):
     config = settings()
     domain = urlsplit(response.url).hostname

@@ -10,6 +10,8 @@ class PublicStatistics(BaseModel):
 
 
 class Health(BaseModel):
+    redis: str
+    cache: str
     status: str
     database_ready: bool
     checked_at: datetime

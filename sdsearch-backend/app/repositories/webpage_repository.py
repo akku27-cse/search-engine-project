@@ -1,5 +1,6 @@
 from app.database.mongodb_client import database
 from app.models.webpage_model import Webpage
+from app.repositories.index_revision_repository import writing
 
 VISIBLE = {"is_active": True, "is_indexable": True}
 PRIVATE_TEXT = {
@@ -14,6 +15,7 @@ PRIVATE_TEXT = {
 }
 
 
+@writing()
 def save(page: Webpage):
     document = page.model_dump()
     first_seen = document.pop("first_crawled_at")
@@ -24,6 +26,7 @@ def save(page: Webpage):
     )
 
 
+@writing()
 def hide(url: str):
     database().web_pages.update_one(
         {"normalized_url": url},
@@ -31,6 +34,7 @@ def hide(url: str):
     )
 
 
+@writing()
 def exclude_resource(queue_url: str, fetched_url: str):
     database().web_pages.update_many(
         {"$or": [{"normalized_url": queue_url}, {"url": fetched_url}]},
@@ -38,6 +42,7 @@ def exclude_resource(queue_url: str, fetched_url: str):
     )
 
 
+@writing()
 def restrict_excerpts(fetched_url: str, maximum: int):
     database().web_pages.update_many(
         {
@@ -57,6 +62,7 @@ def removed(urls: list[str]) -> bool:
     )
 
 
+@writing()
 def remove(oid):
     db = database()
     page = db.web_pages.find_one_and_update(
@@ -65,6 +71,7 @@ def remove(oid):
             "$set": {"removed": True, "is_active": False, "is_indexable": False},
             "$unset": PRIVATE_TEXT,
         },
+        projection={"normalized_url": 1, "url": 1, "canonical_url": 1},
     )
     if not page:
         return False

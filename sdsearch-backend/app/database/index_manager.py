@@ -1,8 +1,10 @@
 from pymongo import TEXT, IndexModel
 
 from app.database.mongodb_client import database
+from app.repositories import index_revision_repository as revisions
 
 
+@revisions.writing()
 def initialize_indexes():
     db = database()
     weights = {"title": 10, "keywords": 7, "headings": 5, "description": 4, "content": 1}

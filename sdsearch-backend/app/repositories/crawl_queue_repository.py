@@ -49,6 +49,13 @@ def enqueue(urls, depth: int, priority: int = 0) -> int:
         return details["nUpserted"]
 
 
+def known_at_depth(urls, depth):
+    query = {"normalized_url": {"$in": urls}, "depth": {"$lte": depth}, "priority": {"$gte": 0}}
+    return {
+        row["normalized_url"] for row in database().crawl_queue.find(query, {"normalized_url": 1})
+    }
+
+
 def recover():
     stamp = now()
     queue = database().crawl_queue

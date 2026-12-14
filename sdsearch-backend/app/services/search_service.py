@@ -8,6 +8,8 @@ from pymongo.errors import PyMongoError
 from app.config.application_settings import settings
 from app.models.search_log_model import SearchLog
 from app.repositories import search_log_repository, search_repository
+from app.schemas.search_response_schema import SearchPage
+from app.services import cache_service, popularity_service
 from app.services.ranking_service import rank
 from app.utils.datetime_utils import now
 from app.utils.snippet_generator import snippet
@@ -15,8 +17,7 @@ from app.utils.snippet_generator import snippet
 log = logging.getLogger(__name__)
 
 
-def search(request):
-    started = perf_counter()
+def _retrieve(request):
     filters = {}
     if request.domain:
         filters["domain"] = request.domain
@@ -56,22 +57,11 @@ def search(request):
             }
         )
     total = len(ordered)
-    elapsed = round((perf_counter() - started) * 1000, 3)
-    if settings().enable_search_logging:
-        try:
-            search_log_repository.append(
-                SearchLog(executed_at=now(), execution_time_ms=elapsed, result_count=total)
-            )
-        except PyMongoError:
-            log.warning("search_analytics_unavailable")
-    log.info("search_completed", extra={"duration_ms": elapsed})
     pages = math.ceil(total / request.limit)
     return {
-        "query": request.q,
         "total_results": total,
         "count_scope": "deduplicated_candidates",
         "candidate_limit_reached": len(candidates) > maximum,
-        "execution_time_ms": elapsed,
         "results": results,
         "pagination": {
             "page": request.page,
@@ -81,3 +71,41 @@ def search(request):
             "has_next": request.page < pages,
         },
     }
+
+
+def search(request):
+    started = perf_counter()
+    config = settings()
+    parameters = request.model_dump(mode="json")
+    parameters["language"] = (request.language or "").lower()
+    parameters.update(
+        ranking_version=config.ranking_config_version,
+        weights=config.ranking_weights,
+        diversity=config.ranking_domain_diversity,
+        candidates=config.search_max_candidates,
+    )
+    data, status = cache_service.cached(
+        "search",
+        parameters,
+        SearchPage,
+        lambda: _retrieve(request),
+        lambda page: (
+            config.cache_search_ttl_seconds
+            if page["results"]
+            else config.cache_empty_search_ttl_seconds
+        ),
+        eligible=request.page <= config.cache_max_search_page,
+        lock=True,
+    )
+    popularity_service.record(request.q)
+    elapsed = round((perf_counter() - started) * 1000, 3)
+    if config.enable_search_logging:
+        try:
+            search_log_repository.append(
+                SearchLog(
+                    executed_at=now(), execution_time_ms=elapsed, result_count=data["total_results"]
+                )
+            )
+        except PyMongoError:
+            log.warning("search_analytics_unavailable")
+    return {**data, "query": request.q, "execution_time_ms": elapsed}, status

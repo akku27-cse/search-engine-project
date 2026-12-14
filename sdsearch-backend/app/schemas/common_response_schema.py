@@ -14,6 +14,7 @@ class ResponseEnvelope(BaseModel, Generic[T]):
 class ErrorDetails(BaseModel):
     code: str
     details: str
+    retry_after_seconds: int | None = None
 
 
 class ErrorEnvelope(BaseModel):

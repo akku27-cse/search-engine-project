@@ -28,6 +28,13 @@ def acquire_run(run_id):
     return True
 
 
+def run_active():
+    return (
+        database().domains.find_one({"_id": "crawler-lock", "expires": {"$gt": now()}}, {"_id": 1})
+        is not None
+    )
+
+
 def release_run(run_id):
     database().domains.update_one(
         {"_id": "crawler-lock", "owner": run_id}, {"$set": {"expires": now()}}

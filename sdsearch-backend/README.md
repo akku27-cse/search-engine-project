@@ -26,7 +26,7 @@ cp .env.example .env
 
 If the Python 3.12 executable is unavailable and you already use uv, `uv venv --seed --python 3.12 .venv` creates the environment and installs Python 3.12 when needed. Continue with the activation command for your operating system.
 
-1. On Windows, install the MongoDB Community MSI with the Windows service option. Use `Get-Service MongoDB` to check it and `Start-Service MongoDB` from an elevated shell if needed. On Linux, install the official `mongodb-org` package for your distribution and use `sudo systemctl enable --now mongod`. Keep the local server bound to loopback. The example URI connects to port 27017. [MongoDB Community installation](https://www.mongodb.com/docs/manual/administration/install-community/)
+1. On Windows or Linux with Docker Compose, run `docker compose up -d` to start MongoDB and Redis on loopback ports 27017 and 6379. MongoDB uses a named volume. Redis stores temporary keys in memory with a 64 MiB limit. If MongoDB already runs locally, start just Redis with `docker compose up -d redis`. For a native installation, install MongoDB Community Edition and Redis for your platform. On Windows, Redis also runs inside WSL. Set `REDIS_URL` to the server's connection URI. [MongoDB installation](https://www.mongodb.com/docs/manual/administration/install-community/) · [Redis installation](https://redis.io/docs/latest/operate/oss_and_stack/install/)
 2. For Atlas, create a cluster and a database user scoped to `sdsearch`. Grant the initializer permission to create collections and indexes. The worker needs read/write access and database statistics. Add the development machine's public IP to the project's IP access list, then put the Atlas Drivers connection string in `MONGODB_URI`. Percent-encode reserved characters in credentials. Keep TLS and certificate verification enabled. [Atlas connections](https://www.mongodb.com/docs/atlas/connect-to-database-deployment/)
 3. Set `ADMIN_API_KEY` in the private `.env` to a randomly generated secret. The public API can run while this is empty. Set `CRAWLER_CONTACT_URL` to your crawler information or contact page. Review each site's terms, content licenses, and crawl policy before importing seeds.
 4. Initialize the selected database, import seeds, run a small batch, and start the API.
@@ -35,7 +35,7 @@ If the Python 3.12 executable is unavailable and you already use uv, `uv venv --
 python -m scripts.initialize_database
 python -m scripts.import_seed_urls
 python -m scripts.run_local_crawler --max-pages 4
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --reload --port 8000
 ```
 
 `python -m scripts.run_local_crawler` uses the configured batch size. `python -m app.main` uses `API_HOST`, `API_PORT`, and `DEBUG` for the local launcher. For a first crawl you can narrow `resources/seed_urls.txt` to the Quotes to Scrape practice site. Import is idempotent and registers exact seed hostnames. Removing a line from the seed file affects subsequent imports. Existing domain policies and queue entries persist.
@@ -61,11 +61,12 @@ curl -sG http://localhost:8000/api/v1/search --data-urlencode 'q=world'
 | `app/services`, `app/repositories` | Indexing, ranking, queue administration, analytics and MongoDB access |
 | `app/crawler` | Scrapy spider, scheduler, verified transport, robots policies, Trafilatura extraction and storage pipelines |
 | `app/database`, `app/config` | Reusable PyMongo client, explicit index initialization, settings, logging and SSM resolution |
+| `app/cache`, `app/database/redis_client.py` | Namespaced keys, pooled local Redis and HTTPS Upstash adapters, bounded reads, circuit breaker and local counters |
 | `app/security`, `app/middleware`, `app/exceptions`, `app/utils` | Authentication, URL restrictions, request budgets, error handling and normalization |
 | `app/handlers` | Mangum API entry point and bounded crawler Lambda entry point |
 | `scripts`, `resources`, `infrastructure` | Local commands, seeds, shared deployment logic, ECR lifecycle rules and SAM template |
 
-The API path is **client → API Gateway HTTP API → Mangum/FastAPI → controller → service → repository → MongoDB**. The Pydantic response models form the MVC view. Synchronous request handlers run blocking PyMongo operations in FastAPI's worker pool. MongoClient is reused across warm API invocations. Index initialization is a separate operator command. [FastAPI documentation](https://fastapi.tiangolo.com/)
+The API path is **client → API Gateway HTTP API → Mangum/FastAPI → controller → service → Redis or MongoDB**. The Pydantic response models form the MVC view. Synchronous handlers run database and Redis operations in FastAPI's thread pool. Warm API invocations reuse both clients. MongoDB supplies the full-text index, revision, settings and crawl queue. [FastAPI](https://fastapi.tiangolo.com/) · [MongoDB](https://www.mongodb.com/docs/) · [AWS Lambda](https://docs.aws.amazon.com/lambda/)
 
 The ingestion path is **EventBridge or admin dispatch → crawler Lambda → bounded Scrapy subprocess → MongoDB**. Both Lambda functions use the same image digest. A local administrative start launches the equivalent background worker. Each batch owns a fresh Twisted reactor. The API returns HTTP 202 after dispatch and the administrator can inspect run history.
 
@@ -117,10 +118,57 @@ All paths below are relative to `/api/v1`. Success responses have `success`, `me
 | --- | --- |
 | `GET /search` | Required `q`. Optional `page`, `limit`, `sort=relevance\|freshness`, `domain`, `language`, `date_from`, `date_to`. Dates use YYYY-MM-DD. |
 | `GET /search/suggestions` | Prefix `q` and optional `limit` |
-| `GET /search/popular` | Optional `limit` |
+| `GET /search/popular` | Optional `limit`. The response message identifies indexed terms or opt-in aggregated searches. |
 | `GET /webpages/{webpage_id}` | Public metadata and a directive-limited description |
 | `GET /statistics` | Indexed and active page counts and discovered host count |
-| `GET /health` | MongoDB readiness and database initialization status, HTTP 503 when unavailable |
+| `GET /health` | MongoDB readiness, Redis connectivity and cache state. A Redis outage yields HTTP 200 with degraded caching when MongoDB is ready. MongoDB failure yields 503. |
+
+Cache administration requires the existing `X-Admin-Key` header on all three routes.
+
+| Method and path | Result |
+| --- | --- |
+| `GET /admin/cache/status` | Feature switches, configured provider and connectivity |
+| `GET /admin/cache/statistics` | Per-process hits, misses, bypasses, failure count, hit ratio and configured TTLs |
+| `POST /admin/cache/invalidate` | Advances the persistent MongoDB revision for public cached responses. Takes no key or pattern. |
+
+## Redis operation
+
+**Search and suggestions.** A cacheable read fetches the current revision from MongoDB's primary, then looks up a SHA-256 digest of canonical parameters in an application, environment and database namespace. Search keys cover query, pagination, sort, normalized filters, ranking weights, diversity, candidate window and ranking version. On a miss the service runs the existing MongoDB retrieval, ranking and snippet code. It validates the public fields before storing JSON. The API fills in the query and measures the current search's duration for every response. Suggestions reuse the existing bounded prefix lookup and deduplicate terms. [Redis cache-aside](https://redis.io/docs/latest/develop/use-cases/cache-aside/redis-py/)
+
+`X-Cache` reports `HIT` for a validated cached result, `MISS` for a newly stored result and `BYPASS` when serving directly. Deep pages, oversized responses and work during indexing bypass storage. A corrupt entry is discarded. Locks use expiring owner tokens and atomic compare-and-delete. A contending search can wait briefly for the winner, then use the bounded MongoDB candidate window. Timeouts and quota errors open a process-local circuit for a short cooldown. Expired entries are never served. MongoDB errors keep their service-error responses.
+
+**Freshness.** Run `python -m scripts.initialize_database` during upgrade and deploy the new worker and API together. Databases without a revision bypass public caching until initialized or written by an upgraded worker. MongoDB marks a revision busy before crawler batches, index initialization and administrative deletion. While any writer is active, requests go directly to the primary. Completion advances the generation. A search that started before a change can finish against the earlier state and can populate only its original generation. The next request reads the new generation. Administrative removal acknowledges the tombstones, aliases and queue update before returning success. Old Redis entries age out independently.
+
+The next leased worker recovers the marker left by a killed crawler. If the API or initializer was killed during a write, retry any interrupted deletion, stop all index writers and run `python -m scripts.initialize_database --recover-cache-writers` before resuming them. Search continues through MongoDB while a marker is outstanding. After restoring a database backup, advance the revision before reopening traffic. For direct database edits, quiesce traffic, complete the edits and invalidate the cache. Change `RANKING_CONFIG_VERSION` when shipping changes to ranking or snippet code. Domain counts changed outside an indexing batch and time-dependent freshness scores can lag by their configured TTL.
+
+**Rate limits and crawler hints.** One atomic Redis script increments each category's fixed-window counter and establishes expiry. Rejections carry HTTP 429 and the remaining window in `Retry-After`. The API HMACs the Gateway source IP or local peer. Direct requests carrying forwarding headers share a fallback bucket. Configure the same random secret on every API instance. A single-process development server can use the generated process key. During a Redis outage, public traffic continues under Gateway throttling. Administrative requests still require authentication and use a conservative per-process fallback limit.
+
+Crawler hints record recent completions, positive domain cooldowns and bounded progress. Discovered links are checked in one Redis batch. Before omitting queue writes, MongoDB confirms the links already exist at equal or shallower depth. Scheduled recrawls go through normal MongoDB claims regardless of visited hints. MongoDB persists cooldowns, retry counts, history, quotas and leases. The worker checks them even when Redis evicts keys. Protected crawler status can include a recent progress snapshot.
+
+**Popularity and privacy.** By default `/search/popular` returns actual indexed terms. Opt-in popularity tracking counts exact matches to a small set of public topics in expiring, capped sorted sets. A topic needs at least three observations within the current window to appear. The endpoint returns an empty list when aggregates are unavailable. Free-form terms, client identifiers and individual search histories are excluded from popularity records. The separate MongoDB search log option records only timing, counts and timestamps.
+
+### Redis settings
+
+The complete list with defaults is in [the environment example](.env.example). Copy it into a private `.env` for local development. Production values come from Lambda environment variables and SSM.
+
+| Controls | Defaults and purpose |
+| --- | --- |
+| `REDIS_ENABLED`, `REDIS_PROVIDER`, `REDIS_URL`, `REDIS_KEY_PREFIX`, `APP_ENV` | The local example enables Redis at `redis://localhost:6379/0`. Application and SAM defaults leave Redis disabled. Use a distinct prefix or environment for each deployment. Local authenticated servers accept a credential-bearing URI. |
+| `REDIS_MAX_CONNECTIONS`, `REDIS_CONNECT_TIMEOUT_SECONDS`, `REDIS_SOCKET_TIMEOUT_SECONDS`, `REDIS_MAX_RETRIES` | 10 pooled connections, two-second connect and read timeouts, at most one retry for a transient read failure. Mutating commands get one attempt. |
+| `REDIS_HEALTH_INTERVAL_SECONDS`, `REDIS_CIRCUIT_BREAKER_ENABLED`, `REDIS_CIRCUIT_RESET_SECONDS` | Recent successful traffic satisfies health checks for 30 seconds. The optional local breaker suspends commands for 15 seconds after a failure. |
+| `CACHE_ENABLED`, `CACHE_*_TTL_SECONDS` | Search 300 s, empty page 30 s, suggestions 600 s, popular lists 900 s, public statistics 60 s. Cache TTLs are shortened by up to `CACHE_TTL_JITTER_PERCENT` (10%). |
+| `CACHE_MAX_VALUE_BYTES`, `CACHE_MAX_SEARCH_PAGE`, `CACHE_METRICS_ENABLED` | 131072 bytes, first five pages, process-local counters enabled. A zero-denominator hit ratio or uncollected metric is JSON null. Lambda instances have separate counters. |
+| `RATE_LIMIT_ENABLED`, `RATE_LIMIT_*_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_HASH_SECRET` | Per 60 seconds, search 60, suggestions/popular 120, statistics 30, admin 10. Production rate limiting needs at least 32 random secret bytes, or its SSM reference. |
+| `DISTRIBUTED_LOCK_ENABLED`, `DISTRIBUTED_LOCK_TTL_SECONDS`, `DISTRIBUTED_LOCK_MAX_WAIT_MS` | Population locks expire after 10 s. Contended requests may delay up to 200 ms before checking for a result, subject to the request deadline. |
+| `CRAWLER_REDIS_DEDUPLICATION_ENABLED`, `CRAWLER_VISITED_URL_TTL_SECONDS` | Enable temporary crawler hints, normally for one hour. |
+| `ENABLE_POPULAR_SEARCH_TRACKING`, `POPULAR_SEARCH_RETENTION_SECONDS`, `POPULAR_SEARCH_MAX_TERMS` | Off by default. UTC-aligned 86400 s windows, capped at 1000 terms and the supported topic vocabulary. |
+
+### Upstash and cost controls
+
+1. Sign in to the Upstash console, create a Redis database on the free plan if available and choose a region near the Lambda functions. Under REST credentials copy the HTTPS endpoint and writable token. Set `REDIS_PROVIDER=upstash`, `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for local use of that database. The serverless SDK uses a reusable HTTPS client with certificate verification. [Upstash Redis](https://upstash.com/docs/redis/) · [Python SDK](https://upstash.com/docs/redis/sdks/py/overview)
+2. For AWS, create regional SSM **SecureString** parameters `/sdsearch/upstash-url`, `/sdsearch/upstash-token` and `/sdsearch/rate-limit-secret`. Use the console to enter their values. The SAM parameters `UpstashUrlParameter`, `UpstashTokenParameter` and `RateLimitSecretParameter` map custom names to `SSM_UPSTASH_URL_PARAMETER`, `SSM_UPSTASH_TOKEN_PARAMETER` and `SSM_RATE_LIMIT_HASH_SECRET_PARAMETER`. The crawler needs the URL and token. Only the API needs the hashing secret. Recycle warm environments after rotating connection credentials.
+3. In Upstash's database **Usage** tab, monitor commands, data size and rejected requests against your plan. A cached search can still consume commands for rate limiting and locks and one MongoDB revision read. In Atlas monitor data and index size against your cluster limit and keep crawler storage bounds below it. In AWS Billing → Budgets create a monthly cost budget and add email notifications at actual and forecast thresholds. Confirm the recipients and review Cost Explorer. Alerts can arrive after usage accrues. [Upstash metrics](https://upstash.com/docs/redis/howto/metrics-and-charts) · [Atlas monitoring](https://www.mongodb.com/docs/atlas/monitor-cluster-metrics/) · [AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create.html)
+4. To skip one-off queries, set `CACHE_SEARCH_REPEATS_ONLY=true`. Each process admits a search after seeing its parameter digest in its most recent 1024 distinct searches. The default is false. To reduce other usage, turn off analytics or crawler hints or reduce the cached page and value limits. `CACHE_ENABLED=false` disables public response storage. `REDIS_ENABLED=false` disables all Redis features and permits startup without Redis credentials. Restart local processes after changing settings. In SAM set `RedisEnabled=false` on both functions through the stack. All Redis data expires. [Redis documentation](https://redis.io/docs/)
 
 ## Web frontend
 
@@ -160,7 +208,7 @@ curl -sS -X POST http://localhost:8000/api/v1/admin/crawler/start \
 
 ## Configuration and security
 
-`.env.example` lists local settings and starting values. Copy it to `.env` for local use and keep that file private. Use process environment variables for service installations. The API has explicit input lengths, candidate windows, request-body and time budgets. PyMongo has pool, selection, connection and operation deadlines. JSON logs omit search text, raw URL queries, request bodies, secrets and webpage content. Search analytics store timing and counts only. TTL cleanup happens asynchronously.
+`.env.example` lists local settings and starting values. Copy it to `.env` for local use and keep that file private. Use process environment variables for service installations. The API has explicit input lengths, candidate windows, request-body and time budgets. PyMongo has pool, selection, connection and operation deadlines. JSON logs omit search text, raw URL queries, request bodies, secrets and webpage content. MongoDB search logs store timing and counts. Opt-in Redis popularity tracking stores time-bounded topic aggregates. TTL cleanup happens asynchronously.
 
 | Settings | Purpose |
 | --- | --- |
@@ -183,7 +231,7 @@ Deployment is explicit. Infrastructure comprises two x86-64 Lambda functions, on
 
 1. In AWS Billing and Cost Management, open **Budgets → Create budget → Cost budget**. Choose a monthly amount you can afford, configure actual and forecast thresholds, add your email, and confirm subscriptions where applicable. Configure alerts before exposing the API or enabling scheduling. Alerts can arrive after charges accrue and do not enforce a hard spending cap. Lambda, ECR storage, API Gateway, EventBridge, CloudWatch, Parameter Store options, data transfer and network services can incur charges. Check account eligibility and regional pricing. [AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html)
 2. Use a remotely reachable MongoDB deployment. A developer's loopback address inside Lambda points back to Lambda. Standard non-VPC Lambda egress has no guaranteed fixed IP for Atlas allowlisting. For controlled static egress, design a VPC with a managed egress path and Elastic IP or use an eligible Atlas private connectivity option. NAT gateways, endpoints, transfer and eligible Atlas tiers can carry ongoing charges. For a student budget, local crawling and local API use avoid that trade-off. The template provisions no VPC or network access-list entries. Avoid broad Atlas network access. [Atlas IP access lists](https://www.mongodb.com/docs/atlas/security/ip-access-list/) · [Lambda VPC internet access](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-internet.html)
-3. From an authorized workstation, initialize and seed the *target* Atlas database using the local commands above. In Systems Manager Parameter Store create Standard **SecureString** parameters `/sdsearch/mongodb-uri` and `/sdsearch/admin-key` in the deployment region. Enter secrets through the console or your secret-management workflow. The crawler role can read only the MongoDB parameter. The API role also reads the admin key. Supply `ParameterKeyArn` and an appropriate KMS key policy for a customer-managed encryption key. Admin-key lookups refresh within five minutes. Recycle warm API environments when rotating the MongoDB URI.
+3. From an authorized workstation, initialize and seed the *target* Atlas database using the local commands above. In Systems Manager Parameter Store create Standard **SecureString** parameters `/sdsearch/mongodb-uri` and `/sdsearch/admin-key` in the deployment region. Enter secrets through the console or your secret-management workflow. Both roles read the MongoDB parameter and, with Redis enabled, the two Upstash parameters. The API role also reads the admin key and, when distributed rate limiting is active, the rate-limit secret. Supply `ParameterKeyArn` and an appropriate KMS key policy for a customer-managed encryption key. Admin-key lookups refresh within five minutes. Recycle warm API environments when rotating the MongoDB URI.
 4. Install AWS CLI v2, AWS SAM CLI, Docker with Buildx and the Python requirements. Authenticate the CLI and SDK to the same account and region. The deployment identity needs CloudFormation/SAM, resource creation, IAM role passing and ECR push/repository-policy permissions. The runtime roles in the template have narrower permissions. Verify the account with `aws sts get-caller-identity`.
 
 **Build or deploy**
@@ -194,14 +242,14 @@ The Dockerfile pins the official Lambda Python 3.12 base by digest. When adoptin
 docker buildx build --platform linux/amd64 --provenance=false --load -t sdsearch-backend:local .
 ```
 
-Use one of the deployment commands when ready to create AWS resources.
+Use one of the deployment commands after setting the SSM parameters and preparing Atlas network access. For MongoDB-only deployment use `--redis disabled`. `SearchCacheSeconds`, `RateLimitWindowSeconds` and `RateLimitEnabled` are SAM parameters. Additional TTLs, category limits and nonsecret settings can be supplied through `RuntimeSettings`.
 
 ```powershell
-.\scripts\deploy_aws.ps1 --region ap-south-1 --repository sdsearch-backend --stack sdsearch
+.\scripts\deploy_aws.ps1 --redis enabled --region ap-south-1 --repository sdsearch-backend --stack sdsearch
 ```
 
 ```bash
-bash scripts/deploy_aws.sh --region ap-south-1 --repository sdsearch-backend --stack sdsearch
+bash scripts/deploy_aws.sh --redis enabled --region ap-south-1 --repository sdsearch-backend --stack sdsearch
 ```
 
 The wrappers check prerequisites, discover the account through STS, create or reuse a dedicated tagged private ECR repository, log Docker in over stdin, push a uniquely versioned image, resolve its digest, and deploy the SAM stack. The API URL is printed on success. `Application=SDSearch` identifies resources managed by these scripts. Use a separate repository for unrelated images. The default image handler is `app.handlers.api_lambda_handler.handler`. The crawler overrides it with `app.handlers.crawler_lambda_handler.handler`. [Amazon ECR](https://docs.aws.amazon.com/AmazonECR/latest/userguide/)
@@ -212,7 +260,7 @@ To deploy an existing digest directly, use the following command with the actual
 sam validate --lint --template-file infrastructure/template.yaml --region ap-south-1
 sam deploy --template-file infrastructure/template.yaml --stack-name sdsearch \
   --region ap-south-1 --image-repository "${IMAGE_URI%@*}" --capabilities CAPABILITY_IAM --tags Application=SDSearch \
-  --parameter-overrides "ImageUri=$IMAGE_URI" ScheduleEnabled=false
+  --parameter-overrides "ImageUri=$IMAGE_URI" ScheduleEnabled=false RedisEnabled=true
 ```
 
 **Scheduling and operation**
@@ -250,6 +298,8 @@ Cleanup checks ownership and asks you to type the stack name before deleting the
 | Search succeeds with zero results | Check protected queue/history and active page count. Confirm that a page was indexed, match words from its content, and check domain/language/date filters. |
 | Crawler finishes without indexing | Inspect its run reason, pause flag, storage and daily bounds, URL eligibility times, exact-host policy, robots decisions, content size and duplicate count. |
 | Processing entries remain after interruption | Allow the lease to expire. On the next invocation the worker recovers the entries. Inspect failed URLs before retrying. |
+| Cache stays in BYPASS | Check Redis enablement, provider status, page and size limits, and active index writers. Inspect structured fallback events for the exception type. After fixing credentials or quotas, allow the local breaker interval to pass. |
+| Redis is connected but counters differ between calls | Each warm API process maintains its own counters. Use the provider dashboard for database-wide command usage. |
 | Admin endpoint returns 401 or 503 | Check the exact header, configured secret and SSM read/decrypt access. A missing admin key disables administration. |
 | Atlas statistics or writes fail | Check database roles, actual Atlas quota and indexes. The worker stops when it cannot measure storage. Verify headroom before resuming. |
 | Deployment reports a concurrency quota or image error | Check the regional Lambda reserved-concurrency allowance, repository access, image digest and Linux amd64 architecture. Review stack events and make a deliberate parameter or quota change. |
@@ -257,4 +307,4 @@ Cleanup checks ownership and asks you to type the stack name before deleting the
 
 ## Scaling path
 
-Retrieval, reranking, extraction and serialization have separate interfaces. A larger deployment can replace the retrieval repository with MongoDB Search, Meilisearch or OpenSearch, introduce BM25 or hybrid vector retrieval, or add bounded response caching. The crawl graph can support PageRank, and new ingestion pipelines can import Common Crawl, news or images. Distributed scheduling would require per-host coordination and shared capacity reservations before increasing worker concurrency. Multilingual analyzers, semantic answers, evidence retrieval and MCP integrations can build on the same page IDs and API contracts.
+Retrieval, reranking, extraction and serialization have separate interfaces. A larger deployment can replace the retrieval repository with MongoDB Search, Meilisearch or OpenSearch, introduce BM25 or hybrid vector retrieval, or expand the candidate window as capacity permits. The crawl graph can support PageRank, and new ingestion pipelines can import Common Crawl, news or images. Distributed scheduling would require per-host coordination and shared capacity reservations before increasing worker concurrency. Multilingual analyzers, semantic answers, evidence retrieval and MCP integrations can build on the same page IDs and API contracts.

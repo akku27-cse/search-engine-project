@@ -32,5 +32,17 @@ def configure_logging():
     logger.propagate = False
     logging.getLogger("uvicorn.access").disabled = True
     # Transport libraries can emit entire URLs, MongoDB commands or SSM response bodies.
-    for name in ("pymongo", "botocore", "boto3", "scrapy", "trafilatura", "urllib3", "twisted"):
+    for name in (
+        "pymongo",
+        "botocore",
+        "boto3",
+        "scrapy",
+        "trafilatura",
+        "urllib3",
+        "twisted",
+        "redis",
+        "httpx",
+        "httpcore",
+        "upstash_redis",
+    ):
         logging.getLogger(name).setLevel(logging.CRITICAL + 1)

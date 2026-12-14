@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, FiniteFloat
 
 
 class Pagination(BaseModel):
@@ -19,19 +19,22 @@ class SearchResult(BaseModel):
     snippet: str
     highlighted_terms: list[str]
     language: str | None
-    ranking_score: float
+    ranking_score: FiniteFloat
     published_at: datetime | None
     last_crawled_at: datetime
 
 
-class SearchResponse(BaseModel):
-    query: str
+class SearchPage(BaseModel):
     total_results: int
     count_scope: str
     candidate_limit_reached: bool
-    execution_time_ms: float
     pagination: Pagination
     results: list[SearchResult]
+
+
+class SearchResponse(SearchPage):
+    query: str
+    execution_time_ms: float
 
 
 class Suggestions(BaseModel):

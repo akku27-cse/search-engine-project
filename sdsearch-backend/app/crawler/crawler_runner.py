@@ -7,8 +7,13 @@ import uuid
 
 from pymongo.errors import DuplicateKeyError
 
+from app.cache.cache_key_builder import key
 from app.config.application_settings import settings
 from app.config.logging_configuration import configure_logging, request_id
+from app.database import redis_client as redis
+from app.repositories import index_revision_repository as revisions
+from app.services import crawler_cache_service as hints
+from app.services import distributed_lock_service as locks
 
 log = logging.getLogger("app.crawler.crawler_runner")
 
@@ -60,7 +65,11 @@ def execute(run_id, maximum, deadline):
     from app.crawler.spiders.web_crawler_spider import WebCrawlerSpider
     from app.repositories import crawl_history_repository as history
     from app.repositories import crawl_queue_repository as queue
-    from app.repositories.crawler_control_repository import acquire_run, release_run
+    from app.repositories.crawler_control_repository import (
+        acquire_run,
+        release_run,
+        run_active,
+    )
     from app.services.statistics_service import readiness
 
     started = time.monotonic()
@@ -71,11 +80,19 @@ def execute(run_id, maximum, deadline):
     except DuplicateKeyError:
         log.info("crawl_event_already_recorded")
         return
-    if not acquire_run(run_id):
-        history.close(run_id, "worker_busy")
-        log.info("crawler_already_running")
-        return
+    lock_key = key("crawler:lock", "run")
+    lock_token = redis.UNAVAILABLE
+    owns_run = False
     try:
+        if hints.enabled() and settings().distributed_lock_enabled:
+            lock_token = locks.acquire(lock_key)
+        if lock_token is None and run_active():
+            history.close(run_id, "worker_busy")
+            return
+        owns_run = acquire_run(run_id)
+        if not owns_run:
+            history.close(run_id, "worker_busy")
+            return
         history.interrupt_older_runs(run_id)
         queue.recover()
         options = Settings()
@@ -85,17 +102,19 @@ def execute(run_id, maximum, deadline):
         configure_logging()
         crawler = process.create_crawler(WebCrawlerSpider)
         errors = []
-        process.crawl(crawler, run_id=run_id, maximum=maximum, deadline=deadline).addErrback(
-            errors.append
-        )
-        from twisted.internet import reactor
+        with revisions.writing(crawler=True):
+            process.crawl(crawler, run_id=run_id, maximum=maximum, deadline=deadline).addErrback(
+                errors.append
+            )
+            from twisted.internet import reactor
 
-        reactor.callLater(max(0, deadline - time.time()), process.stop)
-        process.start(install_signal_handlers=False)
+            reactor.callLater(max(0, deadline - time.time()), process.stop)
+            process.start(install_signal_handlers=False)
         if errors or not crawler.spider or crawler.spider.fatal:
             raise RuntimeError("Crawler execution failed")
         outcome = "deadline" if time.time() >= deadline else crawler.spider.scheduler.reason
         counts = history.close(run_id, outcome)
+        hints.progress(run_id, crawler.spider.scheduler.claimed, outcome)
         log.info(
             "crawl_finished",
             extra={
@@ -108,7 +127,10 @@ def execute(run_id, maximum, deadline):
         history.close(run_id, "failed")
         raise
     finally:
-        release_run(run_id)
+        if owns_run:
+            release_run(run_id)
+        if isinstance(lock_token, str):
+            locks.release(lock_key, lock_token)
 
 
 def main():
@@ -122,7 +144,7 @@ def main():
         execute(
             args.run_id, min(args.max_pages, settings().crawler_max_pages_per_run), args.deadline
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - the subprocess boundary redacts exception text
         log.error("crawler_process_failed", extra={"error_type": type(exc).__name__})
         sys.exit(1)
 

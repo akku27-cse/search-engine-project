@@ -10,6 +10,7 @@ from scrapy.utils.defer import deferred_to_future
 from app.config.application_settings import settings
 from app.repositories import domain_repository, webpage_repository
 from app.security.crawler_url_security import UnsafeDestination, public_url
+from app.services import crawler_cache_service as hints
 from app.utils.datetime_utils import now, parse_timestamp
 
 
@@ -98,6 +99,8 @@ class CrawlerSecurityMiddleware:
     def process_response(self, request, response, spider):
         if response.status == 429 or (response.status == 503 and "Retry-After" in response.headers):
             until = retry_time(response.headers.get("Retry-After"))
-            domain_repository.pause_until(urlsplit(request.url).hostname, until)
+            host = urlsplit(request.url).hostname
+            domain_repository.pause_until(host, until)
+            hints.remember_cooldown(host, until)
             raise DomainBackoff(until, attempted=True)
         return response
